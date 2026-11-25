@@ -92,7 +92,7 @@ function researchBody(step) {
       <label>${t("w_sealed")}${rin("protocol.sealed", r.protocol.sealed, "test")}</label><label>${t("w_metric_name")}${rin("protocol.metric", r.protocol.metric)}</label>
       <label class="wide">${t("w_eval_script")}<select data-r="protocol.script"><option value="">—</option>${(W.scan?.scripts || []).map(f => `<option ${f === r.protocol.script ? "selected" : ""}>${esc(f)}</option>`).join("")}</select></label></div>
     <h3 class="wh">${t("w_eval_how")}</h3><pre class="raw">import rb\nids = [path.name for path in items]          # the items of the set, the same for every run\nrb.resample_plan(\"val\", ids)              # the first evaluation fixes them; the rest must match\nfor run in [\"run1\", \"run2\"]:\n    scores = [...]                           # one value per item, in the order of ids\n    rb.write_samples(run, \"val\", {\"score\": scores})</pre>`;
-  if (step === "protocol") return `<p class="desc">${t("w_proto_desc")}</p>
+  if (step === "protocol") return `<p class="desc">${t("w_proto_desc", {dir: "{dir}"})}</p>
     <div class="form"><label class="wide">${t("w_sets")}${rin("protocol.sets", r.protocol.sets, "ground=data/ground/val.txt, aerial=data/aerial/val.txt", "wfull")}</label>
       <label>${t("w_sealed")}${rin("protocol.sealed", r.protocol.sealed, "test")}</label><label>${t("w_metric_name")}${rin("protocol.metric", r.protocol.metric)}</label>
       <label>${t("w_replicates")}${rin("protocol.replicates", r.protocol.replicates)}</label></div>

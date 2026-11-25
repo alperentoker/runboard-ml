@@ -324,7 +324,7 @@ runs.
 | :--- | :--- | :--- |
 | Questions | ids and one line each | `plan.yaml` questions; phase titles |
 | Design | data packages (`key` → data.yaml), model and schedule, experiment designs | runs `R1, R2, ...` with `data`, `model`, `seed` and `train:` settings; a phase and a table per design; seed repeats `R1s1, R1s2` and the group `R1_seeds` |
-| Protocol | evaluation sets (`name=image list`), sealed sets, metric, replicates | `plan.yaml` protocol; `scripts/evaluate.py` |
+| Protocol | evaluation sets (`name=image list`; `{dir}` in the path is each run's own package folder), sealed sets, metric, replicates | `plan.yaml` protocol; `scripts/evaluate.py` |
 | Hypotheses | id, question, text, criterion | `plan.yaml` hypotheses, each criterion checked against the planned runs as it is typed |
 
 Designs: **specialists** (one run per package), **data-size curve** (a base package plus nested shares of another;
@@ -354,7 +354,7 @@ jobs:                                   # added the first time, run from the das
 | `split` | train / val / test lists from a YOLO image folder, seeded; images with the same group key (a regex on the name: a video, a scene) stay in one split; `data.yaml`, `split.json` with the lists' SHA-256 |
 | `check` | label errors, the same image in two splits (a leak), duplicates, look-alike images across splits (with Pillow); exits 1 on errors or leaks |
 | `subsets` | nested training lists with 10 / 25 / 50 % of one source added to a base, each with its `data.yaml` |
-| `evaluate` | every evaluation set through the Ultralytics validator, with the shared bootstrap replicates: the files the hypotheses are decided from; sealed sets once per weights (`--again` is recorded) |
+| `evaluate` | every evaluation set through the Ultralytics validator, with the shared bootstrap replicates: the files the hypotheses are decided from; sealed sets once per weights (`--again` is recorded). A set path with `{dir}` is read from each run's own package (`--data`), so runs comparing ways of preparing the same images are measured on their own version; images are named without extension, so they still pair |
 | `speed` | milliseconds per image at batch 1 for preprocessing, inference and postprocessing (median, p90) and FPS, with the software and device |
 
 Under a lock, the tracked scripts are part of what is locked: rewriting one needs a reason (a deviation), and a

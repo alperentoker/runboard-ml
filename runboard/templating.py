@@ -66,7 +66,7 @@ TEMPLATES = {
         "job": {"title": {"en": "Build the subsets", "tr": "Alt kümeleri oluştur"}},
     },
     "evaluate": {
-        "version": "1.0", "file": "evaluate.py", "target": "scripts/evaluate.py",
+        "version": "1.1", "file": "evaluate.py", "target": "scripts/evaluate.py",
         "title": {"en": "Evaluate for the hypotheses (YOLO)", "tr": "Hipotezler için değerlendirme (YOLO)"},
         "desc": {"en": "Each evaluation set with bootstrap replicates every run shares; writes what the verdicts read.",
                  "tr": "Her değerlendirme kümesi, bütün koşuların paylaştığı bootstrap turlarıyla; kararların okuduğu dosyaları yazar."},
@@ -77,7 +77,7 @@ TEMPLATES = {
                    "conf": {"float": [0, 1], "default": 0.001}, "iou": {"float": [0, 1], "default": 0.7},
                    "half": {"bool": True, "default": False}},
         "job": {"title": {"en": "Evaluate for the hypotheses", "tr": "Hipotezler için değerlendir"}, "per_run": True,
-                "args": '--run {id} --weights "{out}/weights/best.pt"'},
+                "args": '--run {id} --weights "{out}/weights/best.pt" --data "{data}"'},
     },
     "speed": {
         "version": "1.0", "file": "speed.py", "target": "scripts/speed.py",

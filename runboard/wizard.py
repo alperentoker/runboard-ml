@@ -123,6 +123,16 @@ def scan(path: str) -> dict:
 
 # ------------------------------------------------------------ generation
 
+def _pip_ultralytics() -> str:
+    """Train in the cloud with the Ultralytics this computer has: the evaluation runs here, and mAP moves between
+    versions. Without a local copy, the newest."""
+    from importlib import metadata
+    try:
+        return f"pip install -q ultralytics=={metadata.version('ultralytics')}"
+    except metadata.PackageNotFoundError:
+        return "pip install -q ultralytics"
+
+
 def _run_id(model: str, seed: int, seeds: list[int]) -> str:
     stem = Path(model).stem
     return f"{stem}-s{seed}" if len(seeds) > 1 or seed else stem
@@ -183,7 +193,7 @@ def build_all(spec: dict) -> tuple[dict[str, str], dict | None]:
             m["backends"]["kaggle"] = {
                 "kernel": f"{key[:30]}-" + "{id|lower}",
                 "files": {"runboard_train.py": "runboard_train.py", "rb.py": "rb.py", RUNS_FILE: RUNS_FILE},
-                "setup": ["pip install -q ultralytics"], "command": "python -u runboard_train.py --run {id}",
+                "setup": [_pip_ultralytics()], "command": "python -u runboard_train.py --run {id}",
                 "accelerator": "NvidiaTeslaT4", "internet": True, "output_dir": "runs/kaggle"}
             ds_root = Path(data).parent.as_posix() or "."
             m["data"] = {"field": "dataset", "packages": [{"key": dkey, "dir": ds_root}],
@@ -245,7 +255,7 @@ def build_all(spec: dict) -> tuple[dict[str, str], dict | None]:
             raise Invalid("remote_config", backend=name, problem="give the host: an alias from ~/.ssh/config or user@host")
         if kind in ("yolo", "research"):
             cmd, out, setup = '"{python}" -u runboard_train.py --run {id} --out runs/remote', "runs/remote/{name}", \
-                ["pip install -q ultralytics"]
+                [_pip_ultralytics()]
         else:
             s = spec.get("script") or {}
             cmd, out, setup = f'"{{python}}" -u {s.get("file")} {{args}}', f'{s.get("output_dir") or "runs/local"}/{{name}}', \

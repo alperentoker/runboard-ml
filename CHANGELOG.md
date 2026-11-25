@@ -2,6 +2,27 @@
 
 All notable changes to runboard. Versions follow [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+A research project can compare ways of preparing the same images: every run trains on its own package and is
+evaluated on the same frames prepared its own way.
+
+### Added
+- An evaluation set's path may contain `{dir}`, the folder of the run's own data.yaml (`val={dir}/images/val`). The
+  evaluate template (1.1) takes the run's data.yaml with `--data`, which the dashboard's Evaluate button now passes;
+  a set that uses `{dir}` without it is refused rather than measured on the first package. Each evaluation records
+  the image folder it used.
+
+### Fixed
+- On Kaggle the training template trained every run of a multi-package research project on the same package: the
+  wizard uploads all packages as one dataset and the template took the first `data.yaml` it found. It now takes the
+  one whose path matches the run's, and stops on a tie.
+- The evaluation names images by file name without extension, so `frame1.png` in one package and `frame1.jpg` in
+  another pair as one image. A resampling plan written with extensions keeps its names.
+- The wizard installs the Ultralytics this computer has (`ultralytics==<version>`) on Kaggle and remote machines; the
+  evaluation runs locally, and mAP moves between versions.
+- A per-run job sees every field of the run, not only the displayed ones.
+
 ## 0.4.5 — 2026-11-11
 
 Fixes from a review: what the lock guarantees, what "cancelled" means, and five small mistakes on the pages.

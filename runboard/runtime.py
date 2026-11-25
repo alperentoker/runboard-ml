@@ -662,7 +662,8 @@ class Runtime:
         ctx = {}
         if spec.get("per_run"):
             info = project.info(run_id or "")
-            ctx = {**info, "out": project.output_dir(run_id, info)}
+            # every field of the run, shown or not ({data} for the evaluation), then the generic ones on top
+            ctx = {**project.spec(run_id or ""), **info, "out": project.output_dir(run_id, info)}
         return self._new_job(project, kind, spec.get("title", kind), project.render(spec["cmd"], ctx, shell=True))
 
     def upload_job(self, project: Project, keys: list[str]) -> Job:

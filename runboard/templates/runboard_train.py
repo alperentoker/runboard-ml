@@ -33,12 +33,24 @@ def dataset_root(yaml_path: Path) -> Path:
     return (yaml_path.parent / p).resolve() if p else yaml_path.parent
 
 
-def find_on_kaggle(name: str) -> Path:
-    """The dataset's own data.yaml under /kaggle/input (Kaggle unzips uploads)."""
-    hits = sorted(Path("/kaggle/input").rglob(name))
+def find_on_kaggle(rel: str, root: Path = Path("/kaggle/input")) -> Path:
+    """The run's own data.yaml under /kaggle/input (Kaggle unzips uploads). One dataset can hold several packages
+    (packages/minmax/data.yaml, packages/clahe/data.yaml, ...): the file whose path ends with the longest part of the
+    run's path wins, and a tie is an error rather than a guess."""
+    want = Path(rel).parts
+    hits = sorted(root.rglob(want[-1]))
     if not hits:
-        raise SystemExit(f"{name} not found under /kaggle/input — is the dataset attached?")
-    return hits[0]
+        raise SystemExit(f"{want[-1]} not found under {root} — is the dataset attached?")
+    for k in range(len(want), 1, -1):
+        same = [h for h in hits if h.parts[-k:] == want[-k:]]
+        if len(same) == 1:
+            return same[0]
+        if len(same) > 1:
+            raise SystemExit(f"{rel}: {len(same)} files under {root} match it equally well: "
+                             + ", ".join(str(h) for h in same[:4]))
+    if len(hits) == 1:  # a dataset that is one package, unzipped at its root
+        return hits[0]
+    raise SystemExit(f"{rel} not found under {root}: {len(hits)} files called {want[-1]} there, none in its folder")
 
 
 def copy_fast(src: Path, dst: Path) -> None:
@@ -53,7 +65,7 @@ def copy_fast(src: Path, dst: Path) -> None:
 def prepare_data(rel: str) -> Path:
     """Returns a data.yaml whose 'path' points at a real local folder."""
     if ON_KAGGLE:
-        src_yaml = find_on_kaggle(Path(rel).name)
+        src_yaml = find_on_kaggle(rel)
         root = src_yaml.parent
         work = Path("/tmp/rb-data")
         if not work.exists():
