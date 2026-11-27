@@ -604,6 +604,7 @@ def build_all(spec: dict) -> tuple[dict[str, str], dict | None]:
                 "kernel": f"{key[:30]}-" + "{id|lower}",
                 "files": {"runboard_train.py": "runboard_train.py", "rb.py": "rb.py", RUNS_FILE: RUNS_FILE},
                 "setup": [_pip_ultralytics()], "command": "python -u runboard_train.py --run {id}",
+                "resume": "python -u runboard_train.py --run {id} --resume {resume}",
                 "accelerator": "NvidiaTeslaT4", "internet": True, "output_dir": "runs/kaggle"}
             ds_root = Path(data).parent.as_posix() or "."
             m["data"] = {"field": "dataset", "packages": [{"key": dkey, "dir": ds_root}],

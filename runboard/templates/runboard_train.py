@@ -90,10 +90,28 @@ def resolve_out(out: str, cwd: Path) -> Path:
     return p if p.is_absolute() else (cwd / p).resolve()
 
 
+def find_checkpoint(resume: str, name: str, root: Path = Path("/kaggle/input")) -> Path:
+    """The stopped attempt's last.pt. runboard passes /kaggle/input/<stopped kernel>/<run name>; Kaggle may mount the
+    kernel's output elsewhere under /kaggle/input, so the run's own weights/last.pt is looked for there too."""
+    p = Path(resume)
+    if (p / "weights" / "last.pt").is_file():
+        return p / "weights" / "last.pt"
+    if p.is_file() and p.name == "last.pt":
+        return p
+    base = p if p.is_dir() else root
+    hits = sorted(base.rglob(f"{name}/weights/last.pt"), key=lambda f: f.stat().st_mtime) if base.is_dir() else []
+    if not hits:
+        raise SystemExit(f"no checkpoint to resume from: {resume} has no {name}/weights/last.pt (did Kaggle keep the "
+                         "stopped version's output?) — start the run again instead")
+    return hits[-1]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", required=True)
     ap.add_argument("--out", default="/kaggle/working" if ON_KAGGLE else str(HERE / "runs" / "local"))
+    ap.add_argument("--resume", default="", help="carry on from a stopped attempt: its output folder (runboard passes "
+                    "it when you press Resume on a stopped run)")
     ap.add_argument("--smoke", action="store_true", help="one short epoch on a few images, nothing kept: try the "
                     "data, the model and the settings before a real run (and before it costs cloud quota)")
     a = ap.parse_args()
@@ -110,6 +128,18 @@ def main() -> int:
         os.chdir(work)
     from ultralytics import YOLO
 
+    if a.resume and not a.smoke:  # the stopped attempt's folder, copied where this one writes, then Ultralytics' resume
+        ckpt = find_checkpoint(a.resume, name)
+        run_dir = out / name
+        if ckpt.parent.parent.resolve() != run_dir.resolve():
+            rb.stage(f"Copying the stopped attempt from {ckpt.parent.parent}")
+            shutil.copytree(ckpt.parent.parent, run_dir, dirs_exist_ok=True)
+        rb.stage(f"Resuming from {ckpt.name} of {name}")
+        model = YOLO(run_dir / "weights" / "last.pt")
+        rb.ultralytics(model)
+        t0 = time.time()
+        model.train(resume=True)
+        return finish(a, spec, data, out, name, t0, resumed=True)
     rb.stage(f"Loading {spec['model']}")
     model = YOLO(spec["model"])
     if a.smoke:
@@ -126,6 +156,12 @@ def main() -> int:
                 batch=spec.get("batch", 16), seed=int(spec.get("seed", 0)), deterministic=True,
                 project=str(out), name=name, exist_ok=True, verbose=False, device=0 if _cuda() else "cpu",
                 **(spec.get("train") or {}))  # any other Ultralytics setting the run sets (an ablation, say)
+    return finish(a, spec, data, out, name, t0)
+
+
+def finish(a, spec: dict, data: Path, out: Path, name: str, t0: float, resumed: bool = False) -> int:
+    """The final validation of best.pt and summary.json, after a run or a resumed run."""
+    from ultralytics import YOLO
     hours = (time.time() - t0) / 3600
     run_dir = out / name
     rb.stage("Final validation of best.pt")
@@ -142,6 +178,7 @@ def main() -> int:
     summary = {"map50_95": round(100 * float(res.box.map), 2), "map50": round(100 * float(res.box.map50), 2),
                "precision": round(float(res.box.mp), 4), "recall": round(float(res.box.mr), 4),
                "best_epoch": best_epoch, "epochs": int(spec.get("epochs", 50)), "hours": round(hours, 2),
+               "resumed": resumed,  # then hours is only this attempt's
                "per_class": {res.names[int(c)]: {"map50_95": float(res.box.maps[int(c)])} for c in res.box.ap_class_index}}
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     rb.done(f"mAP50-95 {summary['map50_95']} · mAP50 {summary['map50']}")

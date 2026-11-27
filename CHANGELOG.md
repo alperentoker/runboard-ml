@@ -9,6 +9,10 @@ evaluated on the same frames prepared its own way. RB-14 (DEVELOPMENT_PLAN_RB14.
 the folder instead of asking for what is already there.
 
 ### Added
+- A run the wizard set up can be resumed: the training template takes `--resume` (the stopped attempt's output;
+  its `weights/last.pt` is found wherever Kaggle mounted it, copied where the new attempt writes, and Ultralytics
+  carries on), and the wizard writes the Kaggle backend's `resume` command, so **Resume** appears on a stopped run.
+  Before, only hand-written projects could resume; a wizard project's stopped run had to start over.
 - The wizard writes more of the setup: a research project's resampling plans as soon as its sets can be listed (so the
   lock covers them from the first day; a matching plan is kept), the `.gitignore` lines runboard's files need
   (`runs/`, `.runboard-tmp/`, `.runboard-backup/`, `*.pt`, `__pycache__/`, appended under `# runboard`, never

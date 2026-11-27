@@ -181,3 +181,34 @@ def test_the_evaluate_job_gets_the_runs_data_yaml(tmp_path, monkeypatch, rbhome)
     monkeypatch.setattr(Runtime, "_new_job", lambda self, p, kind, title, cmd: cmds.append(cmd))
     Runtime().start_job(Project(root), "evaluate", "R2s1")
     assert "--run R2s1 --weights" in cmds[0] and cmds[0].endswith('--data "data/packages/flir/data.yaml"')
+
+
+def test_resume_finds_the_stopped_attempts_checkpoint(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(PKG))
+    train = load(PKG / "templates" / "runboard_train.py", "train_resume")
+    inp = tmp_path / "input"
+    given = inp / "study-r1s1" / "R1s1" / "weights"
+    given.mkdir(parents=True)
+    (given / "last.pt").write_bytes(b"w")
+    assert train.find_checkpoint(str(inp / "study-r1s1" / "R1s1"), "R1s1", inp) == given / "last.pt"
+    elsewhere = inp / "notebooks" / "me" / "study-r1s1" / "R1s1" / "weights"  # Kaggle mounted it elsewhere
+    elsewhere.mkdir(parents=True)
+    (elsewhere / "last.pt").write_bytes(b"w")
+    import shutil
+    shutil.rmtree(inp / "study-r1s1")
+    assert train.find_checkpoint(str(inp / "study-r1s1" / "R1s1"), "R1s1", inp) == elsewhere / "last.pt"
+    with pytest.raises(SystemExit, match="no checkpoint"):
+        train.find_checkpoint(str(inp / "gone" / "R2"), "R2", inp)
+
+
+def test_a_wizard_project_can_resume_on_kaggle(tmp_path, monkeypatch, rbhome):
+    from runboard import wizard
+    root = tmp_path / "study"
+    study(root)
+    wizard.create({"path": str(root), "kind": "research", "name": "Inputs", "backends": ["kaggle"],
+                   "research": {"packages": [{"key": "minmax", "data": "data/packages/minmax/data.yaml"},
+                                             {"key": "flir", "data": "data/packages/flir/data.yaml"}],
+                                "model": "yolov8s.pt", "designs": [{"type": "variants", "seeds": "0"}],
+                                "protocol": {"sets": "val={dir}/images/val"}}})
+    m = yaml.safe_load((root / "runboard.yaml").read_text())
+    assert m["backends"]["kaggle"]["resume"] == "python -u runboard_train.py --run {id} --resume {resume}"
