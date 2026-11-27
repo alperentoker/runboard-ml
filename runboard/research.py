@@ -21,13 +21,19 @@ import yaml
 from .errors import Invalid
 from .project import slugify
 
-DESIGNS = ("transfer", "curve", "architecture", "ablation")
+DESIGNS = ("transfer", "curve", "architecture", "ablation", "variants")
 TITLES = {"transfer": {"en": "Specialists", "tr": "Uzmanlar"}, "curve": {"en": "Data-size curve", "tr": "Veri miktarı eğrisi"},
-          "architecture": {"en": "Architectures", "tr": "Mimariler"}, "ablation": {"en": "Ablation", "tr": "Ablasyon"}}
+          "architecture": {"en": "Architectures", "tr": "Mimariler"}, "ablation": {"en": "Ablation", "tr": "Ablasyon"},
+          "variants": {"en": "Preparations", "tr": "Hazırlama yöntemleri"}}
 
 
 def _ints(v) -> list[int]:
     return [int(x) for x in (v if isinstance(v, list) else str(v or "").replace(";", ",").split(",")) if str(x).strip()]
+
+
+def _names(v) -> list[str]:
+    """A list of names as the page sends it (a list) or as a person writes it ("a, b, c")."""
+    return [str(x).strip() for x in (v if isinstance(v, list) else str(v or "").replace(";", ",").split(",")) if str(x).strip()]
 
 
 def _floats(v) -> list[float]:
@@ -86,7 +92,7 @@ def plan_runs(r: dict, root: Path) -> dict:
                 raise Invalid("research", problem=f"design {i}: no data package called {key!r}")
             return pk[key]
         if kind == "transfer":
-            keys = d.get("packages") or list(pk)
+            keys = _names(d.get("packages")) or list(pk)
             for key in keys:
                 made.append(add({"data": need(key), "model": model, "package": key}, seeds))
             if len(keys) >= 2:
@@ -94,6 +100,26 @@ def plan_runs(r: dict, root: Path) -> dict:
                 ra, rb = made[0], made[1]
                 suggest.append({"question": d.get("question"), "text": f"{a} → {b} collapses more than {b} → {a}",
                                 "criterion": f"collapse({ra}, {a}, {b}) > collapse({rb}, {b}, {a})", "sets": [a, b]})
+        elif kind == "variants":
+            keys = _names(d.get("packages")) or list(pk)
+            base = d.get("base") or keys[-1]
+            if base not in keys:
+                raise Invalid("research", problem=f"design {i}: base {base!r} is not one of the packages")
+            ids = {key: add({"data": need(key), "model": model, "package": key}, seeds) for key in keys}
+            made.extend(ids[key] for key in keys)
+            try:
+                names = list(sets_of(r.get("protocol") or {}))
+            except Invalid:
+                names = []
+            sealed = [s.strip() for s in str((r.get("protocol") or {}).get("sealed") or "").split(",") if s.strip()]
+            set0 = sealed[0] if sealed else (names[0] if names else "val")
+            def repeats(rid: str) -> list[str]:
+                return [rid] + [f"{rid}s{s}" for s in seeds[1:]]
+            for key in keys:
+                if key == base:
+                    continue
+                crit = " and ".join(f"{a}.{set0} > {b}.{set0}" for a, b in zip(repeats(ids[key]), repeats(ids[base])))
+                suggest.append({"question": d.get("question"), "text": f"{key} beats {base}", "criterion": crit, "sets": [set0]})
         elif kind == "curve":
             base, extra = d.get("base"), d.get("add")
             fr = sorted(_floats(d.get("fractions") or "0.1, 0.25, 0.5"))
@@ -122,7 +148,7 @@ def plan_runs(r: dict, root: Path) -> dict:
             tables.append({"title": title, "runs": made, "curve": {"x": xs, "label": {"en": f"{extra} share (%)", "tr": f"{extra} payı (%)"}}})
         elif kind == "architecture":
             key = d.get("package") or next(iter(pk))
-            for m in d.get("models") or [model]:
+            for m in _names(d.get("models")) or [model]:
                 made.append(add({"data": need(key), "model": m, "package": key}, seeds))
         else:  # ablation
             key, field = d.get("package") or next(iter(pk)), str(d.get("field") or "").strip()
@@ -201,7 +227,7 @@ def plan_for_code(spec: dict, files: dict, m: dict, runs: dict) -> dict:
         m.setdefault("jobs", {})["evaluate"] = {"title": {"en": "Evaluate the finished runs", "tr": "Biten koşuları değerlendir"},
                                                  "cmd": f'"{{python}}" -u {ev}'}
     return {"runs": [{"id": k, **v} for k, v in runs.items()], "groups": {}, "sets": sets, "designs": [],
-            "suggest": [], "problems": problems, "slug": slugify(m.get("id") or "")}
+            "suggest": [], "problems": problems, "warnings": [], "slug": slugify(m.get("id") or "")}
 
 
 def build(spec: dict, files: dict, m: dict, root: Path, train_script: str, runs_file: str) -> dict:
@@ -216,6 +242,10 @@ def build(spec: dict, files: dict, m: dict, root: Path, train_script: str, runs_
         raise Invalid("research", problem="name at least one evaluation set (name=list of images)")
     if any(s not in sets for s in sealed):
         raise Invalid("research", problem="a sealed set must be one of the evaluation sets")
+    warnings = []
+    if any(d.get("type") == "variants" for d in r.get("designs") or []) and not any("{dir}" in v for v in sets.values()):
+        warnings.append("variants: every model should be measured on its own package; use {dir} in the set paths, "
+                        "e.g. val={dir}/images/val")
 
     questions, hyps, problems = _questions_and_hypotheses(r, plan["runs"], list(sets), plan["groups"])
 
@@ -260,4 +290,5 @@ def build(spec: dict, files: dict, m: dict, root: Path, train_script: str, runs_
     # designs: the runs each design makes, in the wizard's order, so it can show them under the design itself
     return {"runs": [{"id": k, **v} for k, v in plan["runs"].items()], "groups": plan["groups"], "sets": list(sets),
             "designs": [[x for r in ph["runs"] for x in plan["groups"].get(f"{r}_seeds", [r])] for ph in plan["phases"]],
-            "suggest": [s for s in plan["suggest"] if set(s.pop("sets")) <= set(sets)], "problems": problems, "slug": slugify(m.get("id") or "")}
+            "suggest": [s for s in plan["suggest"] if set(s.pop("sets")) <= set(sets)], "problems": problems,
+            "warnings": warnings, "slug": slugify(m.get("id") or "")}

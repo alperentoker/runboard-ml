@@ -64,10 +64,22 @@ function hypothesisCard(h) {
     ${(h.parts || []).some(p => p.hist) ? `<div class="hists">${h.parts.map(histCard).join("")}</div>` : ""}
     ${groups}${fns}</div></div>`;
 }
-function lockCard(s) {
+const RD_MARK = {ok: "✓", missing: "✗", warn: "!"};
+const RD_ACTION = {write_resample: "rd_write", "job:check": "rd_run_check", smoke: "rd_go_runs", "page:data": "rd_go_data"};
+function readinessList(items) {
+  if (!items?.length) return "";
+  return `<div class="desc" style="margin-top:10px">${t("rd_title")}</div><div style="margin:6px 0 14px">${items.map(i => `<div style="display:flex;gap:8px;align-items:center;padding:3px 0">
+    <span aria-hidden="true" style="width:1em;text-align:center">${RD_MARK[i.state] || ""}</span>
+    <span>${esc(t("rd_" + i.key))}</span>
+    <span class="muted" style="font-size:12px">${esc(i.detail || "")}</span>
+    ${i.action && RD_ACTION[i.action] ? `<button class="btn" data-rd="${esc(i.action)}" style="margin-left:auto">${t(RD_ACTION[i.action])}</button>` : ""}
+  </div>`).join("")}</div>`;
+}
+function lockCard(s, items = []) {
   const rec = s.record;
   if (!rec) return `<div class="card"><div class="ch"><h2>${t("h_lock")}</h2>${s.locked ? chip("lock", t("h_locked_by_flag")) : chip("", t("h_open"))}</div><div class="cb">
     <p class="desc">${t(s.locked ? "h_flag_desc" : "h_open_desc")}</p>
+    ${s.locked ? "" : readinessList(items)}
     ${ME?.local ? `<button class="btn primary" id="hlock">${t("h_lock_now")}</button>` : `<div class="msg warn">${t("h_lock_local")}</div>`}</div></div>`;
   const ok = (good, label) => chip(good ? "COMPLETE" : "ERROR", `${label} ${good ? "✓" : "✕"}`);
   const git = rec.git ? `${t("h_commit")} <span class="mono">${esc(rec.git.commit.slice(0, 10))}</span>${rec.git.dirty ? ` · <b>${t("h_dirty")}</b>` : ""}` : t("h_no_git");
@@ -89,7 +101,11 @@ function ledgerCard(s) {
     ${s.ledger.length ? `<div class="card tw"><table><tr><th>${t("h_when")}</th><th>${t("run")}</th><th>${t("h_set")}</th><th>${t("h_weights")}</th></tr>${s.ledger.map(r => `<tr><td class="mono">${esc((r.time || "").replace("T", " ").slice(0, 16))}</td><td>${esc(r.run)}</td><td>${esc(r.set)}</td><td class="mono">${esc((r.weights || "").slice(0, 12))}${twice.has(r.set + "|" + r.weights) ? ` ${chip("ERROR", t("h_again"))}` : ""}</td></tr>`).join("")}</table></div>` : `<p class="desc">${t("h_ledger_empty")}</p>`}</div></div>`;
 }
 async function renderHypotheses() {
-  let d; try { d = await api(`/api/p/${P.key}/hypotheses`); } catch (e) { if (!stale("hypotheses")) $("#content").innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; return; }
+  let d, rd = {items: []};
+  try {
+    [d, rd] = await Promise.all([api(`/api/p/${P.key}/hypotheses`),
+      api(`/api/p/${P.key}/readiness`).catch(() => ({items: []}))]);
+  } catch (e) { if (!stale("hypotheses")) $("#content").innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; return; }
   if (stale("hypotheses")) return;
   if (!d.status.v2) { morph($("#content"), `<div class="msg warn">${t("plan_v1")}</div>`); return; }
   const byQ = {};
@@ -99,12 +115,22 @@ async function renderHypotheses() {
   const pr = d.protocol;
   const exp = ME?.local ? `<div class="toolbar" style="margin:0 0 12px"><span class="desc" style="margin:0">${t("x_desc")}</span><span class="sp"><button class="btn" id="hexport">${t("x_export")}</button></span></div><div id="hxout" data-keep></div>` : "";
   const order = d.questions.flatMap(q => byQ[q.id] || []).concat(loose);
-  morph($("#content"), `${exp}${forestCard(order)}${lockCard(d.status)}
+  morph($("#content"), `${exp}${forestCard(order)}${lockCard(d.status, rd.items)}
     <p class="desc">${th("h_protocol", {metric: pr.metric, sets: Object.keys(pr.sets).join(", ") || "—", dir: pr.dir})} ${t(pr.rule === "separate" ? "h_rule_separate" : "h_rule_paired")}</p>
     ${qs}${loose.length ? `<h3 class="qhead">${t("h_other")}</h3>${loose.map(hypothesisCard).join("")}` : ""}
     ${!d.hypotheses.length ? invite(t("h_empty_h"), t("h_empty_p"), `#/p/${P.key}/settings`, t("go_plan")) : ""}
     ${ledgerCard(d.status)}`);
   document.querySelectorAll("[data-hgo]").forEach(r => r.onclick = () => document.querySelector(`.card[data-h="${CSS.escape(r.dataset.hgo)}"]`)?.scrollIntoView({behavior: "smooth", block: "start"}));
+  document.querySelectorAll("[data-rd]").forEach(b => b.onclick = async () => {
+    const a = b.dataset.rd;
+    try {
+      if (a === "write_resample") await api(`/api/p/${P.key}/readiness/resample`, {method: "POST"});
+      else if (a === "job:check") await api(`/api/p/${P.key}/job/check`, {method: "POST", json: {}});
+      else if (a === "smoke") return go(`#/p/${P.key}/runs`);
+      else if (a === "page:data") return go(`#/p/${P.key}/data`);
+      renderHypotheses();
+    } catch (e) { say(e.message); }
+  });
   if ($("#hdev")) $("#hdev").onclick = async () => {
     try { await api(`/api/p/${P.key}/deviation`, {json: {reason: $("#hdevr").value}}); toast(t("saved")); renderHypotheses(); } catch (e) { say(e.message); }
   };
@@ -115,7 +141,8 @@ async function renderHypotheses() {
     } catch (e) { say(e.message); }
   };
   if ($("#hlock")) $("#hlock").onclick = async () => {
-    if (!await ask(t("h_lock_sure"))) return;
+    const n = (rd.items || []).filter(i => i.state === "missing").length;
+    if (!await ask(t("h_lock_sure") + (n ? " " + t("rd_missing_n", {n}) : ""))) return;
     try { await api(`/api/p/${P.key}/lock`, {method: "POST"}); toast(t("h_locked")); renderHypotheses(); } catch (e) { say(e.message); }
   };
 }

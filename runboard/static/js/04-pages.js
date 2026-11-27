@@ -41,9 +41,13 @@ function renderHome() {
     <div class="kpi"><div class="l">Kaggle · ${t("gpu_quota")}</div><div class="v">${k?.quota ? `${k.quota.used_h}<small> / ${k.quota.total_h} h</small>` : "—"}</div>${k?.quota ? `<div class="bar"><i style="width:${Math.min(100, k.quota.used_h / k.quota.total_h * 100)}%"></i></div>` : `<div class="s">${esc(k?.error || "")}</div>`}</div>
     <div class="kpi"><div class="l">${t("local_gpu")}</div><div class="v" style="font-size:18px">${l?.gpu ? esc(l.gpu.replace("NVIDIA GeForce ", "")) : "—"}</div><div class="s">${esc(gpuUse(l))}</div></div>
   </div>
-  ${Object.entries(PS.errors).map(([p, e]) => `<div class="msg bad" style="margin-top:16px">${t("broken")}: <span class="mono">${esc(p)}</span> — ${esc(e)}</div>`).join("")}
   ${queueCard()}
   <div class="grid">
+    ${(PS.broken || []).map(b => `<div class="pcard" style="border-color:var(--warn,#c98a00)">
+      <div class="hd"><div style="min-width:0"><h3>${esc(b.path.split(/[\\/]/).filter(Boolean).pop() || b.path)}</h3><div class="path">${esc(b.path)}</div></div></div>
+      <p>${b.kind === "missing_manifest" ? t("broken_missing") : `${t("broken_unreadable")} <span class="mono">${esc(b.error)}</span>`}</p>
+      ${ME?.local ? `<div class="row"><button class="btn" data-go="${esc("#/new/" + encodeURIComponent(b.path))}">${t("wizard_setup")}</button><button class="btn danger" data-forget="${esc(b.path)}">${t("forget_project")}</button></div>` : ""}
+    </div>`).join("")}
     ${PS.projects.map(p => { const a = p.active[0];
       return `<div class="pcard" tabindex="0" role="link" data-go="#/p/${p.key}/overview">
         <div class="hd">${avatar(p)}<div style="min-width:0"><h3>${esc(p.name)}</h3><div class="path">${esc(p.path)}</div></div></div>
@@ -54,6 +58,10 @@ function renderHome() {
         <div class="row"><span>${p.backends.map(b => esc(PS.backends[b]?.label || b)).join(" · ")}</span><span>${p.key}</span></div></div>`; }).join("")}
     <div class="pcard addp" tabindex="0" role="link" data-go="#/new"><span class="plus">+</span><b>${t("new_project")}</b><span class="desc" style="margin:0">${t("new_project_desc")}</span></div>
   </div>`);
+  document.querySelectorAll("[data-forget]").forEach(b => b.onclick = async () => {
+    if (!await ask(t("sure_forget", {path: b.dataset.forget}), true)) return;
+    try { await api("/api/projects/forget", {json: {path: b.dataset.forget}}); await loadProjects(); render(); } catch (e) { say(e.message); }
+  });
   tick();
 }
 

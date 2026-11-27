@@ -22,7 +22,9 @@ async function renderData() {
       ${Object.entries(cols).filter(([k]) => k !== "size_mb").map(([k, c]) => k === "folder" ? `<td class="mono">${esc(r[c])}</td>` : `<td class="n">${(+r[c] || 0).toLocaleString(LANG)}</td>`).join("")}<td class="n">${size(r)}</td>
       <td>${k?.exists ? `${chip(k.status === "ready" ? "ready" : "running", k.status === "ready" ? t("ready") : esc(k.status || "?"))} <span class="muted" style="font-size:12px">${esc(k.dataset)} · v${esc(k.version)} · ${fsize(k.gb * 1024)}${k.private ? " · " + t("private") : ""}</span>${k.private === false ? ` <span class="chip ERROR">${t("public")}</span>` : ""}` : `<span class="muted">${t("not_uploaded")}</span>`}</td>
       <td class="muted" style="font-size:12px">${esc(uses(r._key))}</td></tr>`; }).join("")}</table></div></div>
-  <div class="card"><div class="ch"><h2>${t("job")}</h2></div><div class="cb" id="jobbox" data-keep><span class="muted">${t("no_job")}</span></div></div>`);
+  <div class="card"><div class="ch"><h2>${t("job")}</h2></div><div class="cb" id="jobbox" data-keep><span class="muted">${t("no_job")}</span></div></div>
+  ${(d.unused || []).length ? `<div class="card"><div class="ch"><h2>${t("unused_ds")}</h2></div><div class="cb"><p class="desc">${t("unused_ds_desc")}</p></div><div class="cb flush tw"><table><tr><th>${t("data")}</th><th class="n">${t("size")}</th><th></th></tr>
+    ${d.unused.map(u => `<tr><td><a href="${esc(u.url)}" target="_blank" rel="noopener">${esc(u.dataset)}</a></td><td class="n">${fsize(u.gb * 1024)}</td><td>${u.private === false ? chip("ERROR", t("public")) : chip("ready", t("private"))}</td></tr>`).join("")}</table></div></div>` : ""}`);
   $("#dref").onclick = renderData;
   $("#up").onclick = async () => {
     const keys = [...document.querySelectorAll(".pk:checked")].map(x => x.value);

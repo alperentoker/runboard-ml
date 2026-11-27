@@ -107,7 +107,12 @@ def test_a_locked_template_script_changes_only_as_a_deviation(proj):
     st = prereg.status(project(proj))
     assert st["code_ok"] and st["deviations"][-1]["file"] == "scripts/check.py"
     assert code.read(project(proj), "scripts/check.py")["template"]["state"] == "owned"
-    assert not code.save(project(proj), "scripts/train.py", "print(1)\n", None).get("deviation")  # not covered
+    # the training script its command runs is covered too (RB-14): a change after the lock needs a reason
+    with pytest.raises(Invalid) as e:
+        code.save(project(proj), "scripts/train.py", "print(1)\n", None)
+    assert e.value.code == "deviation_reason"
+    assert code.save(project(proj), "scripts/train.py", "print(1)\n", None, reason="Print the run's seed too")["deviation"]
+    assert prereg.status(project(proj))["code_ok"]
 
 
 def test_reading_from_a_tablet_writing_from_this_computer(proj):

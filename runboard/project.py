@@ -50,7 +50,19 @@ def slugify(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-") or "project"
 
 
-_CSV: dict[str, tuple] = {}  # parsed results.csv per file, until it changes
+_CSV: dict[str, tuple] = {}
+_SIZES: dict[str, tuple] = {}  # folder -> (time, bytes): a package of tens of thousands of images takes seconds to add up
+
+
+def folder_size(d: Path, ttl: float = 120) -> int:
+    """A data package's size, kept for two minutes (the Data page asks every time it opens)."""
+    import time
+    hit = _SIZES.get(str(d))
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    size = sum(f.stat().st_size for f in d.rglob("*") if f.is_file()) if d.is_dir() else 0
+    _SIZES[str(d)] = (time.time(), size)
+    return size  # parsed results.csv per file, until it changes
 
 
 class Project:
@@ -714,7 +726,7 @@ class Project:
         rows = []
         for pk in data.get("packages") or []:
             d = (self.root / pk["dir"]).resolve()
-            size = sum(f.stat().st_size for f in d.rglob("*") if f.is_file()) if d.is_dir() else 0
+            size = folder_size(d)
             rows.append({"_key": pk["key"], "_dir": str(d), "_zip": str(self.state.dir / "packages" / f"{pk['key']}.zip"),
                          "folder": pk["dir"], "size_mb": round(size / 2**20, 1)})
         if not data.get("catalog"):

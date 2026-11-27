@@ -173,6 +173,7 @@ dialog.askdlg { width: min(460px, calc(100vw - 32px)); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .btn.danger { color: var(--bad); }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: .6; font-style: italic; } /* an example, never mistaken for a value */
 .msg { border-radius: 8px; padding: 10px 12px; font-size: 13px; margin: 0 0 12px; }
 .msg.bad { background: var(--bad-soft); color: var(--bad); }
 .msg.warn { background: var(--warn-soft); color: var(--warn); }

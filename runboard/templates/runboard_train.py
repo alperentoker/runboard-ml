@@ -3,6 +3,7 @@
     python runboard_train.py --run yolo11n-s0
 
 Works locally and on Kaggle (finds the dataset under /kaggle/input and copies it to fast local disk first).
+Locally it runs inside .runboard-tmp/work, so Ultralytics' model downloads stay out of the project folder.
 Progress goes to runboard through rb.py; results land in <out>/<run-name>/ with summary.json for the dashboard.
 """
 from __future__ import annotations
@@ -82,6 +83,13 @@ def prepare_data(rel: str) -> Path:
     return out
 
 
+def resolve_out(out: str, cwd: Path) -> Path:
+    """The --out path as an absolute path: the script changes into a scratch folder, so a relative path (the SSH
+    backend passes "--out runs/remote") must be pinned to the folder the user ran it from first."""
+    p = Path(out)
+    return p if p.is_absolute() else (cwd / p).resolve()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", required=True)
@@ -95,6 +103,11 @@ def main() -> int:
 
     rb.stage("Preparing data")
     data = prepare_data(spec["data"])
+    out = resolve_out(a.out, Path.cwd())
+    if not ON_KAGGLE:  # Ultralytics downloads the model and its AMP check into the cwd: keep them out of the project
+        work = HERE / ".runboard-tmp" / "work"
+        work.mkdir(parents=True, exist_ok=True)
+        os.chdir(work)
     from ultralytics import YOLO
 
     rb.stage(f"Loading {spec['model']}")
@@ -111,10 +124,10 @@ def main() -> int:
     t0 = time.time()
     model.train(data=str(data), epochs=int(spec.get("epochs", 50)), imgsz=int(spec.get("imgsz", 640)),
                 batch=spec.get("batch", 16), seed=int(spec.get("seed", 0)), deterministic=True,
-                project=a.out, name=name, exist_ok=True, verbose=False, device=0 if _cuda() else "cpu",
+                project=str(out), name=name, exist_ok=True, verbose=False, device=0 if _cuda() else "cpu",
                 **(spec.get("train") or {}))  # any other Ultralytics setting the run sets (an ablation, say)
     hours = (time.time() - t0) / 3600
-    run_dir = Path(a.out) / name
+    run_dir = out / name
     rb.stage("Final validation of best.pt")
     res = YOLO(run_dir / "weights" / "best.pt").val(data=str(data), verbose=False, plots=False,
                                                     project=str(run_dir), name="final", exist_ok=True)

@@ -22,6 +22,14 @@ from .base import Backend
 STATUS = {"QUEUED": "QUEUED", "RUNNING": "RUNNING", "NEW_SCRIPT": "STARTING", "COMPLETE": "COMPLETE", "ERROR": "ERROR",
           "CANCEL_REQUESTED": "CANCELLING", "CANCEL_ACKNOWLEDGED": "CANCELLED"}
 
+# files a training run leaves behind (label caches, bytecode, OS droppings): never worth uploading to Kaggle
+JUNK = re.compile(r"(^|/)__pycache__/|\.cache$|(^|/)(\.DS_Store|Thumbs\.db)$")
+
+
+def is_junk(rel_posix: str) -> bool:
+    """True for a path (relative, posix separators) that is a cache or system file rather than data."""
+    return bool(JUNK.search(rel_posix))
+
 
 def api():
     import contextlib
@@ -41,6 +49,20 @@ def api():
 
 def user(a) -> str:
     return a.get_config_value(a.CONFIG_NAME_USER)
+
+
+_MINE: dict = {}  # owner -> (time, list)
+
+
+def my_datasets(a, fresh: bool = False) -> list:
+    """The user's own datasets. The Data page asks twice per load (its packages, the unused ones) and Kaggle takes
+    seconds to answer, so the list is kept for a minute; an upload asks fresh."""
+    import time
+    owner = user(a)
+    hit = _MINE.get(owner)
+    if fresh or not hit or time.time() - hit[0] > 60:
+        hit = _MINE[owner] = (time.time(), [d for d in (a.dataset_list(mine=True) or []) if d])
+    return hit[1]
 
 
 class KaggleBackend(Backend):
@@ -187,7 +209,7 @@ class KaggleBackend(Backend):
     def datasets(self, project) -> list[dict]:
         a = api()
         owner = user(a)
-        mine = {d.ref.split("/")[1]: d for d in (a.dataset_list(mine=True) or []) if d}
+        mine = {d.ref.split("/")[1]: d for d in my_datasets(a)}
         data = project.m.get("data") or {}
         out = []
         for pkg, name in project.state.datasets(data.get("datasets") or {}).items():
@@ -202,11 +224,41 @@ class KaggleBackend(Backend):
                         "private": getattr(d, "is_private", None)})
         return out
 
+    def unused_datasets(self, projects) -> list[dict]:
+        """The user's own datasets that no project's data mapping names: left from an earlier setup, say.
+        runboard only lists them; deleting is done on Kaggle."""
+        a = api()
+        owner = user(a)
+        used = set()
+        for p in projects:
+            try:
+                used.update(p.state.datasets((p.m.get("data") or {}).get("datasets") or {}).values())
+            except Exception:  # a project whose state cannot be read is skipped, the rest still count
+                continue
+        out = []
+        for d in my_datasets(a):
+            if not d:
+                continue
+            name = d.ref.split("/")[1]
+            if name in used:
+                continue
+            out.append({"dataset": name, "gb": round((getattr(d, "total_bytes", 0) or 0) / 2**30, 2),
+                        "private": getattr(d, "is_private", None),
+                        "url": f"https://www.kaggle.com/datasets/{owner}/{name}"})
+        return sorted(out, key=lambda x: x["dataset"])
+
     @staticmethod
     def zip_folder(src: Path, dst: Path, forbid: list, say=print) -> Path:
         files = [f for f in src.rglob("*") if f.is_file()]
-        keep = [f for f in files if not any(rx.search(f.relative_to(src).as_posix()) for rx in forbid)]
-        say(f"▶ zipping {src} ({len(keep)} files" + (f", {len(files) - len(keep)} left out by the forbidden-path rules" if len(keep) < len(files) else "") + ")…")
+        rel = {f: f.relative_to(src).as_posix() for f in files}
+        keep = [f for f in files if not any(rx.search(rel[f]) for rx in forbid)]
+        forbidden = len(files) - len(keep)
+        clean = [f for f in keep if not is_junk(rel[f])]
+        junk = len(keep) - len(clean)
+        keep = clean
+        say(f"▶ zipping {src} ({len(keep)} files"
+            + (f", {forbidden} left out by the forbidden-path rules" if forbidden else "")
+            + (f", {junk} cache or system files left out" if junk else "") + ")…")
         dst.parent.mkdir(parents=True, exist_ok=True)
         tmp = dst.with_suffix(".tmp")
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:  # images are already compressed
@@ -224,7 +276,7 @@ class KaggleBackend(Backend):
         catalog = {r["_key"]: r for r in project.catalog()}
         a = api()
         owner = user(a)
-        mine = {d.ref.split("/")[1] for d in (a.dataset_list(mine=True) or []) if d}
+        mine = {d.ref.split("/")[1] for d in my_datasets(a, fresh=True)}
         dmap = project.state.datasets(data.get("datasets") or {})
         prefix = data.get("dataset_prefix", project.key + "-")
         for key in keys:

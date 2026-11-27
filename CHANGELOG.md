@@ -5,13 +5,44 @@ All notable changes to runboard. Versions follow [semantic versioning](https://s
 ## Unreleased
 
 A research project can compare ways of preparing the same images: every run trains on its own package and is
-evaluated on the same frames prepared its own way.
+evaluated on the same frames prepared its own way. RB-14 (DEVELOPMENT_PLAN_RB14.md) makes setting a project up read
+the folder instead of asking for what is already there.
 
 ### Added
+- The wizard writes more of the setup: a research project's resampling plans as soon as its sets can be listed (so the
+  lock covers them from the first day; a matching plan is kept), the `.gitignore` lines runboard's files need
+  (`runs/`, `.runboard-tmp/`, `.runboard-backup/`, `*.pt`, `__pycache__/`, appended under `# runboard`, never
+  removing yours), and, when an existing project is set up again, the old `runboard.yaml`, plan and runs file go to
+  `.runboard-backup/<time>/` first. A locked project is not set up again.
+- **Ready to lock?** Above the lock button on the Hypotheses page, a list computed from the project
+  (`GET /api/p/{key}/readiness`): the folder committed, every run's evaluation sets present (`{dir}` expanded per
+  run), the runs measured on the same frames, the resampling plans written and matching, the dataset check passed, a
+  smoke test passed, the data on Kaggle, the plan locked. Missing items carry a button (write the plans, run the
+  check, the Runs or Data page); locking anyway says how many are missing.
+- The research wizard starts from what the scan found (`research_defaults`): only real packages; for packages with
+  the same frames a Preparations design whose baseline is the package with the other kind of images (the camera's
+  JPEGs among converted PNGs, say); sets from the real splits (`val={dir}/images/val, test={dir}/images/test`),
+  `test` sealed when there is one, replicates from an existing plan (else 1000). A short note under each field says
+  where it came from, and packages left out are listed with the reason.
+- The new-project scan reads each YOLO package: its splits (a `test` folder is found even when data.yaml does not
+  name it) with image and label counts, packages that hold the same frames (a variant group, `.png` and `.jpg`
+  alike), existing resampling plans and which packages they match, and the folder's git state and missing
+  `.gitignore` lines. A `data.yaml` without images or in a temporary folder (`work`, `tmp`, `.runboard-tmp`) is no
+  longer offered as a package; the scan says why.
+- The Data page lists the user's Kaggle datasets that no runboard project uploads as a package (left from an
+  earlier setup, say), with their size, privacy and a link; runboard deletes nothing. Datasets one's own scripts
+  upload (weights, code) appear there too, and the page says so.
+- A research design for the same frames prepared different ways (**Preparations**, `type: variants`): one run per
+  package and seed, a baseline package, and suggested hypotheses that each preparation beats the baseline on the
+  sealed set in every seed (`R3.test > R4.test and R3s1.test > R4s1.test`). The wizard warns when such a design's
+  sets do not use `{dir}`.
 - An evaluation set's path may contain `{dir}`, the folder of the run's own data.yaml (`val={dir}/images/val`). The
   evaluate template (1.1) takes the run's data.yaml with `--data`, which the dashboard's Evaluate button now passes;
   a set that uses `{dir}` without it is refused rather than measured on the first package. Each evaluation records
   the image folder it used.
+- A registered folder whose runboard.yaml is missing or unreadable gets a card on the Projects page instead of a red
+  line: what is wrong, **Set up with the wizard** (the wizard opens on that folder) and **Remove from the list**
+  (`POST /api/projects/forget`).
 
 ### Fixed
 - On Kaggle the training template trained every run of a multi-package research project on the same package: the
@@ -22,6 +53,22 @@ evaluated on the same frames prepared its own way.
 - The wizard installs the Ultralytics this computer has (`ultralytics==<version>`) on Kaggle and remote machines; the
   evaluation runs locally, and mAP moves between versions.
 - A per-run job sees every field of the run, not only the displayed ones.
+- A job's log reads like a terminal: a progress bar redrawn with carriage returns is one line with its last state,
+  and colour codes are removed. A one-minute smoke test went from about 450 lines to 67. While a job runs, the bar
+  being drawn is its last line.
+- Archives uploaded to Kaggle leave out label caches (`*.cache`), `__pycache__`, `.DS_Store` and `Thumbs.db`; a local
+  smoke test had left label caches in the packages. The log counts them apart from the forbidden-path rules.
+- A design's package and model lists are read as a list or as text (`"a, b, c"`); text was read letter by letter.
+- The Data page opens in about two seconds after the first time: a package folder's size is kept for two minutes and
+  the list of one's Kaggle datasets for one (adding up a 6 GB package took seven seconds on every visit).
+- A lock now covers all the code a run starts with: besides the templates, every file a backend sends (the training
+  script, `rb.py`) and every `.py` file its command names; it also records the package versions the setup pins
+  (`env`). A plan locked before keeps comparing what it recorded (`code_scope`).
+- The training template runs in `.runboard-tmp/work` on this computer, so the weights Ultralytics downloads (the
+  model and its AMP check) no longer land in the project folder; a relative `--out` is pinned first.
+- An input's example text (placeholder) is grey and italic, so it is not taken for a value; the wizard's sealed-set
+  example says that an empty field seals nothing, and the review step warns when a pre-registered study has no
+  sealed set.
 
 ## 0.4.5 — 2026-11-11
 

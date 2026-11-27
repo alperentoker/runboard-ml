@@ -6,12 +6,13 @@ const W = {step: 1, path: "", fs: null, scan: null, kind: "yolo", name: "", desc
            research: null, rmeta: null, remote: {host: "", workdir: "~/runboard/{project}", python: "python3", partition: "", gres: "gpu:1", time: "12:00:00"},
            backends: ["local"], default_backend: "local", conn: null, preview: null, error: null};
 const MODELS = {yolo11: "YOLO11", yolo26: "YOLO26", yolov8: "YOLOv8"};
-const DESIGN_TYPES = ["transfer", "curve", "architecture", "ablation"];
+const DESIGN_TYPES = ["transfer", "curve", "architecture", "ablation", "variants"];
 const ARCH = "yolov8s.pt, yolo11s.pt, yolo26s.pt";  // what an architecture design compares until you tick others
 const ALL_MODELS = Object.keys(MODELS).flatMap(f => "nsmlx".split("").map(sz => `${f}${sz}.pt`));
 // A card says what a choice does, what it does not and what it needs, so nobody finds out three steps later.
 const limits = k => `<div class="wlim"><span class="wl-h">${t("w_can")}</span>${t(`w_${k}_can`).split("|").map(x => `<span class="wl-y">${esc(x)}</span>`).join("")}<span class="wl-h">${t("w_cant")}</span>${t(`w_${k}_cant`).split("|").map(x => `<span class="wl-n">${esc(x)}</span>`).join("")}<span class="wl-h">${t("w_needs")}</span><span class="wl-r">${esc(t(`w_${k}_needs`))}</span></div>`;
 const about = step => `<div class="wabout"><b>${t("w_this_step")}</b> ${t("w_about_" + (step === "protocol" && W.kind === "script" ? "protocol_code" : step))}</div>`;
+const warnLines = () => (W.rmeta?.warnings || []).map(w => `<div class="msg warn" style="margin-top:12px">${esc(w)}</div>`).join("");
 // the model of a design as a list of the known ones; anything else is still typed
 const msel = (path, val) => { const known = ALL_MODELS.includes(val); return `<select data-r="${path}" class="wmsel">${ALL_MODELS.map(m => `<option ${m === val ? "selected" : ""}>${m}</option>`).join("")}<option value="" ${known ? "" : "selected"}>${t("w_other_model")}</option></select>${known ? "" : rin(path, val, "my-model.pt", "wmother")}`; };
 const codePrereg = () => W.kind === "script" && W.script.prereg;  // your own code, pre-registered
@@ -20,6 +21,8 @@ const stepIds = () => ["folder", "kind", ...(W.kind === "research" ? ["questions
 const cur = () => stepIds()[W.step - 1];
 const list = v => String(v ?? "").split(/[,\s]+/).filter(Boolean);
 function newResearch() {
+  const d = W.scan?.research_defaults;
+  if (d) return JSON.parse(JSON.stringify(d));
   const pk = (W.scan?.datasets || []).map(d => ({key: (d.file.split("/").slice(-2, -1)[0] || "data").toLowerCase().replace(/[^a-z0-9_]+/g, "_"), data: d.file}));
   const seen = new Set(); pk.forEach((p, i) => { if (seen.has(p.key)) p.key += i; seen.add(p.key); });
   return {packages: pk.length ? pk : [{key: "data", data: ""}], model: "yolo11s.pt", epochs: 100, imgsz: 640, batch: 16,
@@ -27,6 +30,7 @@ function newResearch() {
           protocol: {sets: pk.map(p => `${p.key}=${p.data.replace(/[^/]*$/, "")}val.txt`).join(", "), sealed: "", metric: "map50_95", replicates: 200},
           hypotheses: [{id: "H1", question: "S1", text: "", criterion: ""}], check: true, lock: false};
 }
+const rnotes = () => W.scan?.research_defaults?.notes || {};
 // the research plan of the kind chosen: YOLO designs, or questions and hypotheses around your own runs
 function newResearchCode() {
   return {packages: [], designs: [], questions: [{id: "S1", text: ""}], hypotheses: [{id: "H1", question: "S1", text: "", criterion: ""}],
@@ -58,6 +62,8 @@ function designFields(d, i) {
   const p = `designs.${i}`, f = (label, html, wide) => `<label class="${wide ? "wide" : ""}">${label}${html}</label>`;
   const common = f(t("w_question"), qsel(`${p}.question`, d.question)) + f(t("w_seeds"), rin(`${p}.seeds`, d.seeds, "0, 1, 2"));
   if (d.type === "transfer") return common + f(t("w_pk_list"), rin(`${p}.packages`, d.packages, "ground, aerial"), true);
+  if (d.type === "variants") { const keys = list(d.packages); const last = keys.length ? keys[keys.length - 1] : (W.research.packages[0]?.key || "");
+    return common + f(t("w_pk_list"), rin(`${p}.packages`, d.packages, "minmax, percentile"), true) + f(t("w_base_pk"), psel(`${p}.base`, d.base ?? last)); }
   if (d.type === "curve") return common + f(t("w_base"), psel(`${p}.base`, d.base)) + f(t("w_add_src"), psel(`${p}.add`, d.add))
     + f(t("w_fractions"), rin(`${p}.fractions`, d.fractions ?? "0.1, 0.25, 0.5")) + f(t("w_group"), rin(`${p}.group`, d.group, "^(vid\\d+)_"));
   if (d.type === "architecture") { const on = list(d.models ?? ARCH);
@@ -80,6 +86,8 @@ function researchBody(step) {
     <div class="card tw"><table><tr><th style="width:140px">${t("w_key")}</th><th>${t("w_data_yaml")}</th><th style="width:50px"></th></tr>
     ${r.packages.map((p, i) => `<tr><td>${rin(`packages.${i}.key`, p.key)}</td><td>${(W.scan?.datasets || []).length ? `<select data-r="packages.${i}.data">${W.scan.datasets.map(d => `<option ${d.file === p.data ? "selected" : ""}>${esc(d.file)}</option>`).join("")}</select>` : rin(`packages.${i}.data`, p.data, "data/data.yaml", "wfull")}</td><td>${del("packages", i, r.packages.length)}</td></tr>`).join("")}</table></div>
     <div class="toolbar" style="margin-top:10px"><button class="btn" data-radd="packages">+ ${t("w_add_pk")}</button></div>
+    ${rnotes().packages ? `<p class="desc">${esc(rnotes().packages)}</p>` : ""}
+    ${(W.scan?.ignored || []).length ? `<h3 class="wh">${t("w_ignored")}</h3>${W.scan.ignored.map(i => `<p class="desc">${esc(i.file)} — ${esc(i.reason)}</p>`).join("")}` : ""}
     <div class="form" style="margin-top:14px"><label>${t("w_model")}${msel("model", r.model)}</label><label>${t("w_epochs")}${rin("epochs", r.epochs)}</label>
       <label>${t("w_imgsz")}${rin("imgsz", r.imgsz)}</label><label>${t("w_batch")}${rin("batch", r.batch)}</label></div>
     <h3 class="wh">${t("w_designs")}</h3><p class="desc">${t("w_designs_desc")}</p>
@@ -89,14 +97,14 @@ function researchBody(step) {
       <p class="desc" style="margin:8px 0 0">${t("d_" + d.type + "_desc")}</p>${designRuns(i)}</div></div>`).join("")}
     <div class="toolbar"><button class="btn" data-radd="designs">+ ${t("w_add_design")}</button></div>`;
   if (step === "protocol" && W.kind === "script") return `<div class="form"><label class="wide">${t("w_sets_names")}${rin("protocol.sets", r.protocol.sets, "val, test", "wfull")}</label>
-      <label>${t("w_sealed")}${rin("protocol.sealed", r.protocol.sealed, "test")}</label><label>${t("w_metric_name")}${rin("protocol.metric", r.protocol.metric)}</label>
+      <label>${t("w_sealed")}${rin("protocol.sealed", r.protocol.sealed, t("w_sealed_ph"))}</label><label>${t("w_metric_name")}${rin("protocol.metric", r.protocol.metric)}</label>
       <label class="wide">${t("w_eval_script")}<select data-r="protocol.script"><option value="">—</option>${(W.scan?.scripts || []).map(f => `<option ${f === r.protocol.script ? "selected" : ""}>${esc(f)}</option>`).join("")}</select></label></div>
     <h3 class="wh">${t("w_eval_how")}</h3><pre class="raw">import rb\nids = [path.name for path in items]          # the items of the set, the same for every run\nrb.resample_plan(\"val\", ids)              # the first evaluation fixes them; the rest must match\nfor run in [\"run1\", \"run2\"]:\n    scores = [...]                           # one value per item, in the order of ids\n    rb.write_samples(run, \"val\", {\"score\": scores})</pre>`;
   if (step === "protocol") return `<p class="desc">${t("w_proto_desc", {dir: "{dir}"})}</p>
-    <div class="form"><label class="wide">${t("w_sets")}${rin("protocol.sets", r.protocol.sets, "ground=data/ground/val.txt, aerial=data/aerial/val.txt", "wfull")}</label>
-      <label>${t("w_sealed")}${rin("protocol.sealed", r.protocol.sealed, "test")}</label><label>${t("w_metric_name")}${rin("protocol.metric", r.protocol.metric)}</label>
-      <label>${t("w_replicates")}${rin("protocol.replicates", r.protocol.replicates)}</label></div>
-    <label class="tog" style="margin-top:12px"><input type="checkbox" data-r="check" ${r.check ? "checked" : ""}> ${t("w_check")}</label>`;
+    <div class="form"><label class="wide">${t("w_sets")}${rin("protocol.sets", r.protocol.sets, "ground=data/ground/val.txt, aerial=data/aerial/val.txt", "wfull")}${rnotes().sets ? `<p class="desc">${esc(rnotes().sets)}</p>` : ""}</label>
+      <label>${t("w_sealed")}${rin("protocol.sealed", r.protocol.sealed, t("w_sealed_ph"))}</label><label>${t("w_metric_name")}${rin("protocol.metric", r.protocol.metric)}</label>
+      <label>${t("w_replicates")}${rin("protocol.replicates", r.protocol.replicates)}${rnotes().replicates ? `<p class="desc">${esc(rnotes().replicates)}</p>` : ""}</label></div>
+    <label class="tog" style="margin-top:12px"><input type="checkbox" data-r="check" ${r.check ? "checked" : ""}> ${t("w_check")}</label>${warnLines()}`;
   const m = W.rmeta, probs = m?.problems || {};
   const used = new Set(r.hypotheses.map(h => (h.criterion || "").trim()));
   return `<p class="desc">${t("w_h_desc")}</p>
@@ -123,6 +131,11 @@ async function renderWizard() {
   setTitle(t("new_project"), `<a href="#/">${t("projects")}</a> / ${t("new_project")}`);
   if (!ME?.local) { morph($("#content"), `<div class="msg warn">${t("local_only")}</div>`); return; }
   if (!W.fs) W.fs = await api("/api/fs").catch(() => ({roots: [], dirs: []}));
+  // a broken project's card opens the wizard here: show its folder, so only "Use this folder" is left
+  if (route.path && W.fs?.path !== route.path && W.from !== route.path) {
+    W.from = route.path;
+    W.fs = await api(`/api/fs?path=${encodeURIComponent(route.path)}`).catch(() => W.fs);
+  }
   if (cur() === "where" && !W.conn) W.conn = await api("/api/connections").catch(() => null);
   if (stale("new")) return;
   const steps = stepIds().map(s => t({folder: "w_folder", kind: "w_kind", questions: "w_questions", design: "w_design", protocol: "w_protocol", hypotheses: "hypotheses", where: "w_where", review: "w_review"}[s]));
@@ -217,6 +230,8 @@ async function renderWizard() {
         <div><span>${t("w_where")}</span><b>${W.backends.map(b => ({local: t("local_gpu"), kaggle: "Kaggle", ssh: "SSH", slurm: "SLURM"}[b])).join(" + ")}</b></div>
         <div><span>${t("runs")}</span><b>${pv ? pv.nruns : "—"}</b></div>
       </div>
+      ${(W.kind === "research" || codePrereg()) && !String(W.research?.protocol?.sealed || "").trim() ? `<div class="msg warn" style="margin-top:12px">${t("w_no_sealed")}</div>` : ""}
+      ${warnLines()}
       ${W.kind === "research" || codePrereg() ? `<label class="tog"><input type="checkbox" id="wlock" ${W.research.lock ? "checked" : ""}> ${t("w_lock")}</label><p class="desc">${t("w_lock_desc")}</p>` : ""}
       ${pv ? `<h3 class="wh">${t("w_files_title")}</h3><div class="card tw"><table>${Object.keys(pv.files).map(f => `<tr><td class="mono" style="width:40%">${esc(f)}</td><td class="muted">${esc(fileWhat(f))}</td></tr>`).join("")}</table></div>
         <p class="desc" style="margin-top:6px">${t("w_yours_safe")}</p>
@@ -325,7 +340,7 @@ async function previewWizard() {
 async function createWizard(overwrite) {
   try {
     const j = await api("/api/wizard/create", {json: {...wSpec(), overwrite}});
-    toast(t("w_created")); await loadProjects(); Object.assign(W, {step: 1, preview: null, scan: null, name: "", error: null, research: null, rmeta: null, ryolo: null, rcode: null}); go(`#/p/${j.key}/${W.kind === "research" || codePrereg() ? "hypotheses" : "overview"}`);
+    toast(t("w_created")); await loadProjects(); Object.assign(W, {step: 1, preview: null, scan: null, name: "", error: null, research: null, rmeta: null, ryolo: null, rcode: null, from: null}); go(`#/p/${j.key}/${W.kind === "research" || codePrereg() ? "hypotheses" : "overview"}`);
   } catch (e) {
     if (/Already exists/.test(e.message) && await ask(t("w_overwrite", {f: e.message.replace("Already exists: ", "")}), true)) return createWizard(true);
     W.error = e.message; renderWizard();

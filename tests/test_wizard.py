@@ -6,6 +6,7 @@ import pytest
 
 from runboard import home, wizard
 from runboard.backends.kaggle import KaggleBackend
+from runboard.errors import Invalid
 from runboard.project import Project
 
 
@@ -76,3 +77,151 @@ def test_bad_specs(folder):
         wizard.build({"path": str(folder), "kind": "yolo", "yolo": {"data": "missing.yaml"}})
     with pytest.raises(ValueError):
         wizard.build({"path": str(folder), "kind": "script", "script": {"file": "nope.py", "runs": [{"id": "a"}]}})
+
+
+def _write_data_yaml(path, splits=("train", "val")):
+    path.write_text("".join(f"{s}: images/{s}\n" for s in splits) + "names: {0: thing}\n")
+
+
+def _make_package(root, name, ext, frames):
+    for split, stems in frames.items():
+        (root / "data" / "packages" / name / "images" / split).mkdir(parents=True, exist_ok=True)
+        (root / "data" / "packages" / name / "labels" / split).mkdir(parents=True, exist_ok=True)
+        for stem in stems:
+            (root / "data" / "packages" / name / "images" / split / f"{stem}{ext}").write_bytes(b"x")
+            (root / "data" / "packages" / name / "labels" / split / f"{stem}.txt").write_text("0 0.5 0.5 0.1 0.1\n")
+    _write_data_yaml(root / "data" / "packages" / name / "data.yaml")
+
+
+def test_scan_packages_variants_and_resample(tmp_path, monkeypatch):
+    monkeypatch.setattr(home, "HOME", tmp_path / ".rb")
+    root = tmp_path / "proj"
+    frames = {"train": ["f1", "f2", "f3"], "val": ["f4", "f5"], "test": ["f6"]}
+    _make_package(root, "a", ".png", frames)
+    _make_package(root, "b", ".jpg", frames)
+    _make_package(root, "c", ".png", {"train": ["g1", "g2"], "val": ["g3"], "test": ["g4"]})
+    (root / "data" / "work" / "images" / "train").mkdir(parents=True)
+    (root / "data" / "work" / "images" / "val").mkdir(parents=True)
+    _write_data_yaml(root / "data" / "work" / "data.yaml")
+    (root / "eval").mkdir()
+    (root / "eval" / "resample-val.json").write_text(json.dumps({"ids": ["f4", "f5"], "replicates": 1000, "seed": 0}))
+
+    sc = wizard.scan(str(root))
+    assert len(sc["packages"]) == 4
+    assert sc["ignored"] == [{"file": "data/work/data.yaml", "reason": "temporary folder"}]
+    assert sc["variant_groups"] == [{"packages": ["data/packages/a/data.yaml", "data/packages/b/data.yaml"],
+                                     "splits": ["train", "val", "test"]}]
+    assert [d["file"] for d in sc["datasets"]] == ["data/packages/a/data.yaml", "data/packages/b/data.yaml",
+                                                   "data/packages/c/data.yaml"]
+    assert sc["resample"] == [{"set": "val", "n": 2, "replicates": 1000, "seed": 0,
+                               "matches": ["data/packages/a/data.yaml", "data/packages/b/data.yaml"]}]
+    a = next(p for p in sc["packages"] if p["file"] == "data/packages/a/data.yaml")
+    assert a["splits"]["test"]["detected"] is True
+    assert a["splits"]["train"] == {"images": 3, "labels": 3, "ext": [".png"],
+                                    "ids": wizard._ids_hash(["f1", "f2", "f3"]), "path": "images/train"}
+    assert a["splits"]["test"]["path"] == "images/test"
+
+
+def test_scan_git(tmp_path, monkeypatch):
+    monkeypatch.setattr(home, "HOME", tmp_path / ".rb")
+    root = tmp_path / "proj"
+    root.mkdir()
+    g = wizard.scan(str(root))["git"]
+    assert g["repo"] is False and g["clean"] is None and g["changes"] is None
+    assert g["missing_ignores"] == ["runs/", ".runboard-tmp/", "*.pt", "__pycache__/"]
+    (root / ".git").mkdir()
+    (root / ".gitignore").write_text("runs/\n*.pt\n")
+    g = wizard.scan(str(root))["git"]
+    assert g["repo"] is True
+    assert g["missing_ignores"] == [".runboard-tmp/", "__pycache__/"]
+
+
+def test_research_defaults_from_scan(tmp_path, monkeypatch):
+    monkeypatch.setattr(home, "HOME", tmp_path / ".rb")
+    root = tmp_path / "proj"
+    frames = {"train": ["f1", "f2", "f3"], "val": ["f4", "f5"], "test": ["f6"]}
+    _make_package(root, "a", ".png", frames)
+    _make_package(root, "b", ".jpg", frames)
+    _make_package(root, "c", ".png", {"train": ["g1", "g2"], "val": ["g3"], "test": ["g4"]})
+    (root / "data" / "work" / "images" / "train").mkdir(parents=True)
+    (root / "data" / "work" / "images" / "val").mkdir(parents=True)
+    _write_data_yaml(root / "data" / "work" / "data.yaml")
+    (root / "eval").mkdir()
+    (root / "eval" / "resample-val.json").write_text(json.dumps({"ids": ["f4", "f5"], "replicates": 1000, "seed": 0}))
+
+    d = wizard.research_defaults(wizard.scan(str(root)))
+    assert [p["key"] for p in d["packages"]] == ["a", "b", "c"]
+    assert d["designs"][0] == {"type": "variants", "question": "S1", "packages": "a, b", "base": "b", "seeds": "0"}
+    assert d["protocol"]["sets"] == "val={dir}/images/val, test={dir}/images/test"
+    assert d["protocol"]["sealed"] == "test"
+    assert d["protocol"]["replicates"] == 1000
+
+
+def test_research_defaults_single_package(tmp_path, monkeypatch):
+    monkeypatch.setattr(home, "HOME", tmp_path / ".rb")
+    root = tmp_path / "solo"
+    _make_package(root, "solo", ".png", {"train": ["x1"], "val": ["x2"]})
+
+    d = wizard.research_defaults(wizard.scan(str(root)))
+    assert d["protocol"]["sets"] == "solo=data/packages/solo/images/val"
+    assert d["protocol"]["sealed"] == ""
+    assert d["protocol"]["replicates"] == 1000
+
+
+def _research_spec(root, sets, replicates=50):
+    return {"path": str(root), "name": "Study", "kind": "research",
+            "research": {"packages": [{"key": "a", "data": "data/packages/a/data.yaml"},
+                                      {"key": "b", "data": "data/packages/b/data.yaml"}],
+                         "model": "yolo11n.pt", "epochs": 1, "imgsz": 64, "batch": 2,
+                         "questions": [{"id": "S1", "text": ""}],
+                         "designs": [{"type": "transfer", "question": "S1", "packages": ["a", "b"], "seeds": "0"}],
+                         "protocol": {"sets": sets, "sealed": "test", "metric": "map50_95", "replicates": replicates},
+                         "hypotheses": [{"id": "H1", "question": "S1", "text": "", "criterion": ""}],
+                         "check": False, "lock": False}}
+
+
+def test_research_create_writes_resample_plans(tmp_path, monkeypatch):
+    monkeypatch.setattr(home, "HOME", tmp_path / ".rb")
+    root = tmp_path / "study"
+    frames = {"train": ["t1"], "val": ["v1", "v2", "v3"], "test": ["x1", "x2", "x3"]}
+    _make_package(root, "a", ".png", frames)
+    _make_package(root, "b", ".jpg", frames)
+    for name in ("a", "b"):
+        _write_data_yaml(root / "data" / "packages" / name / "data.yaml", ("train", "val", "test"))
+    spec = _research_spec(root, "val={dir}/images/val, test={dir}/images/test", replicates=50)
+    files, meta = wizard.build_all(spec)
+    assert meta["will_write"] == ["eval/resample-val.json", "eval/resample-test.json"]
+    wizard.create(spec)
+    for name, stems in (("val", ["v1", "v2", "v3"]), ("test", ["x1", "x2", "x3"])):
+        plan = json.loads((root / "eval" / f"resample-{name}.json").read_text())
+        assert plan["ids"] == stems
+        assert plan["replicates"] == 50 and plan["seed"] == 0
+
+
+def test_create_adds_gitignore_lines(folder):
+    (folder / ".git").mkdir()
+    (folder / ".gitignore").write_text("runs/\n")
+    spec = {"path": str(folder), "name": "Birds", "kind": "yolo", "backends": ["local"],
+            "yolo": {"data": "data/birds.yaml", "models": ["yolo11n.pt"], "seeds": [0], "epochs": 1}}
+    wizard.create(spec)
+    lines = (folder / ".gitignore").read_text().splitlines()
+    assert lines.count("runs/") == 1
+    assert "# runboard" in lines
+    i = lines.index("# runboard")
+    assert lines[i + 1:] == [".runboard-tmp/", ".runboard-backup/", "*.pt", "__pycache__/"]
+
+
+def test_create_overwrite_backs_up_and_refuses_locked(folder):
+    spec = {"path": str(folder), "name": "Birds", "kind": "yolo", "backends": ["local"],
+            "yolo": {"data": "data/birds.yaml", "models": ["yolo11n.pt"], "seeds": [0], "epochs": 1}}
+    wizard.create(spec)
+    (folder / "runboard.yaml").write_text("# old\n")
+    wizard.create(spec, overwrite=True)
+    backups = list((folder / ".runboard-backup").glob("*/runboard.yaml"))
+    assert len(backups) == 1 and backups[0].read_text() == "# old\n"
+    (folder / "plan.lock.json").write_text("{}")
+    before = sorted(p.name for p in (folder / ".runboard-backup").iterdir())
+    with pytest.raises(Invalid):
+        wizard.create(spec, overwrite=True)
+    assert sorted(p.name for p in (folder / ".runboard-backup").iterdir()) == before
+    assert (folder / "runboard.yaml").exists()

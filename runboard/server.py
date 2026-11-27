@@ -207,7 +207,8 @@ def card(p: Project) -> dict:
 @app.get("/api/projects")
 def api_projects():
     """Every project's card. One that cannot be read (a runs file broken by hand, say) is listed under errors
-    with what is wrong; the others are shown as usual."""
+    with what is wrong; the others are shown as usual. `broken` says the same for the page's cards, with what
+    to do about it: a folder that lost its runboard.yaml can be set up again with the wizard."""
     ps = rt.projects()
     cards, errors = [], dict(rt.errors)
     for p in ps.values():
@@ -215,7 +216,12 @@ def api_projects():
             cards.append(card(p))
         except Exception as e:  # noqa: BLE001 — written down for the page, never the whole list
             errors[str(p.root)] = f"{type(e).__name__}: {e}"
-    return {"projects": cards, "errors": errors, "backends": rt.backend_info,
+    loaded = {c["path"] for c in cards}
+    registered = {str(p.resolve()) for p in home.project_paths()}
+    broken = [{"path": path, "error": msg,
+               "kind": "missing_manifest" if not (Path(path) / "runboard.yaml").is_file() else "unreadable"}
+              for path, msg in errors.items() if path not in loaded and path in registered]
+    return {"projects": cards, "errors": errors, "broken": broken, "backends": rt.backend_info,
             "version": __version__, "queue": rt.queue_view()}
 
 
@@ -231,6 +237,16 @@ def api_add_project(body: dict = Body(...)):
 @app.delete("/api/projects/{key}", dependencies=LOCAL)
 def api_remove_project(key: str):
     home.unregister(proj(key).root)
+    return {"ok": True}
+
+
+@app.post("/api/projects/forget", dependencies=LOCAL)
+def api_forget_project(body: dict = Body(...)):
+    """A project whose folder lost its runboard.yaml: out of the list, so the wizard can set it up again."""
+    path = Path(str(body.get("path", ""))).resolve()
+    if not any(p.resolve() == path for p in home.project_paths()):
+        raise Missing("unknown_project")
+    home.unregister(path)
     return {"ok": True}
 
 
@@ -503,6 +519,19 @@ def api_hypotheses(key: str):
     return plan_call(lambda: prereg.hypotheses(p)) if p.v2 else {"status": {"v2": False}}
 
 
+@app.get("/api/p/{key}/readiness")
+def api_readiness(key: str):
+    from . import readiness
+    return {"items": readiness.check(proj(key))}
+
+
+@app.post("/api/p/{key}/readiness/resample", dependencies=LOCAL)
+def api_readiness_resample(key: str):
+    from . import readiness
+    p = proj(key)
+    return plan_call(lambda: {"items": readiness.write_resample(p)})
+
+
 @app.post("/api/p/{key}/deviation")
 def api_deviation(key: str, request: Request, body: dict = Body(...)):
     """Records a change made outside runboard (a script edited by hand) as a deviation, with its reason."""
@@ -599,12 +628,13 @@ def api_data(key: str):
         r["_on_disk"] = Path(r["_zip"]).exists()
     try:
         remote, err = BACKENDS["kaggle"].datasets(p), None
+        unused = BACKENDS["kaggle"].unused_datasets(list(rt.projects().values()))
     except Exception as e:
-        remote, err = [], str(e)
+        remote, err, unused = [], str(e), []
     cols = data.get("columns") or ({"folder": "folder", "size_mb": "size_mb"} if data.get("packages") else {})
     for r in rows:
         r["_on_disk"] = Path(r["_dir"]).is_dir() if r.get("_dir") else r["_on_disk"]
-    return {"rows": rows, "columns": cols, "field": data.get("field"), "remote": remote,
+    return {"rows": rows, "columns": cols, "field": data.get("field"), "remote": remote, "unused": unused,
             "error": err, "build": data.get("build_job") if data.get("build_job") in (p.m.get("jobs") or {}) else None}
 
 

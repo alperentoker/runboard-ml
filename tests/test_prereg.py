@@ -45,6 +45,34 @@ def g2a(tmp_path, monkeypatch):
     return root
 
 
+@pytest.fixture
+def sent_project(tmp_path, monkeypatch):
+    """A v2 project whose training code is sent to Kaggle and run locally, with a pinned package."""
+    monkeypatch.setattr(home, "HOME", tmp_path / ".rb")
+    monkeypatch.setattr(home, "CONFIG", tmp_path / ".rb" / "config.yaml")
+    home.save_config({"projects": [], "port": 8000, "lan": True})
+    root = tmp_path / "sent"
+    root.mkdir()
+    (root / "train.py").write_text("print('train')\n", encoding="utf-8")
+    (root / "rb.py").write_text("print('rb')\n", encoding="utf-8")
+    (root / "runs.yaml").write_text("runs:\n  R1: {package: ground}\n", encoding="utf-8")
+    (root / "runboard.yaml").write_text(yaml.safe_dump({
+        "version": 2, "name": "Sent", "plan": "plan.yaml",
+        "runs": {"file": "runs.yaml", "fields": ["package"]},
+        "backends": {
+            "kaggle": {"files": {"train.py": "train.py", "rb.py": "rb.py"},
+                       "setup": ["pip install -q ultralytics==8.4.191"]},
+            "local": {"command": '"{python}" -u train.py --run {id}'},
+        },
+    }, sort_keys=False), encoding="utf-8")
+    (root / "plan.yaml").write_text(yaml.safe_dump({
+        "questions": [], "hypotheses": [],
+        "protocol": {"dir": "eval", "metric": "acc", "sets": []},
+        "decisions": [],
+    }, sort_keys=False), encoding="utf-8")
+    return root
+
+
 def project(root):
     from runboard.project import Project
     return Project(root)
@@ -210,6 +238,28 @@ def test_lock_then_change_only_with_a_reason(g2a):
 
     p.plan_file.write_text(text + "# by hand\n", encoding="utf-8")  # a change that skipped the deviation log
     assert prereg.status(project(g2a))["plan_ok"] is False
+
+
+def test_lock_covers_the_code_a_run_is_started_with(sent_project):
+    from runboard import prereg
+    rec = prereg.lock(project(sent_project), "test")
+    assert rec["code_scope"] == "sent"
+    assert {"train.py", "rb.py"} <= set(rec["code"])
+    assert rec["env"] == {"ultralytics": "8.4.191"}
+    (sent_project / "train.py").write_text("print('changed')\n", encoding="utf-8")
+    st = prereg.status(project(sent_project))
+    assert st["code_ok"] is False and "train.py" in st["code_changed"]
+
+
+def test_an_old_lock_compares_only_what_it_recorded(sent_project):
+    from runboard import prereg
+    p = project(sent_project)
+    rec = prereg.lock(p, "test")
+    rec.pop("code_scope")
+    rec["code"] = prereg.code_hashes(p, "templates")
+    prereg.lock_file(p).write_text(json.dumps(rec), encoding="utf-8")
+    (sent_project / "train.py").write_text("print('changed')\n", encoding="utf-8")
+    assert prereg.status(project(sent_project))["code_ok"] is True
 
 
 def test_a_deviation_does_not_carry_an_unrecorded_change_with_it(g2a):

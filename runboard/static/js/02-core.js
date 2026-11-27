@@ -157,7 +157,7 @@ function parseRoute() {
   const h = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   if (h[0] === "p" && h[1]) return {view: "project", key: h[1], tab: h[2] || "overview", run: h[3] ? decodeURIComponent(h[3]) : null};
   if (h[0] === "system") return {view: "system"};
-  if (h[0] === "new") return {view: "new"};
+  if (h[0] === "new") return {view: "new", path: h[1] ? decodeURIComponent(h.slice(1).join("/")) : null};
   return {view: "home"};
 }
 function go(h) { if (location.hash === h) render(); else location.hash = h; }

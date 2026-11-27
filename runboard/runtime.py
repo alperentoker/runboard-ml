@@ -24,6 +24,18 @@ POLL_SECONDS = 20  # remote backends (an API call or an ssh round trip per run)
 LOCAL_SECONDS = 2  # local runs and the queue while one is going: reading a few files
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\].*?(?:\x07|\x1b\\)")
+
+
+def clean_line(raw: bytes) -> str:
+    """One log line as a terminal would leave it: after the last carriage return, without ANSI codes."""
+    # the last redraw that shows something: a bar may end with "\r\x1b[K" (cleared) right before the newline
+    for part in reversed(raw.decode("utf-8", "replace").split("\r")):
+        text = _ANSI.sub("", part)
+        if text.strip():
+            return text
+    return ""
+
 
 class Job:
     """A local command with a live log (validation, tests, packaging, uploads, an evaluation …).
@@ -125,16 +137,20 @@ class Job:
                     f.seek(self._pos)
                     chunk = f.read(size - self._pos)
                 self._pos += len(chunk)
-                *done, self._buf = re.split(rb"[\r\n]+", self._buf + chunk)
-                self.lines.extend(x.decode("utf-8", "replace") for x in done if x.strip())
+                *done, self._buf = (self._buf + chunk).split(b"\n")
+                for x in done:
+                    line = clean_line(x)
+                    if line.strip():
+                        self.lines.append(line)
                 del self.lines[:-self.KEEP]
 
     def view(self, tail: int = 400) -> dict:
         self._read()
         status, exit_ = self.status, self._exit()
         lines = list(self.lines)
-        if status != "running" and self._buf.strip():  # the last line had no newline
-            lines.append(self._buf.decode("utf-8", "replace"))
+        last = clean_line(self._buf)  # the unfinished line (a progress bar being redrawn) or the last one without a newline
+        if last.strip():
+            lines.append(last)
         if status == "error" and exit_ is None:
             lines.append("ERROR: the job stopped without an exit code (its process is gone)")
         return {"key": self.key, "title": self.title, "status": status, "code": self.code,

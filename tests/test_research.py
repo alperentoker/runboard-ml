@@ -108,6 +108,47 @@ def test_plan_editor_checks_criteria_against_the_runs(folder):
     assert e.value.code == "criterion" and "H2" in str(e.value) and "R44" in str(e.value)
 
 
+@pytest.fixture
+def variants_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(home, "HOME", tmp_path / ".rb")
+    monkeypatch.setattr(home, "CONFIG", tmp_path / ".rb" / "config.yaml")
+    root = tmp_path / "study"
+    for key in ("minmax", "percentile", "clahe", "flirjpeg"):
+        d = root / "data" / "packages" / key
+        (d / "images").mkdir(parents=True)
+        (d / "train.txt").write_text("./images/a.jpg\n")
+        (d / "data.yaml").write_text("train: train.txt\nval: val.txt\nnames: [person]\n")
+    return root
+
+
+def variants_spec(root, **research):
+    r = {"packages": [{"key": k, "data": f"data/packages/{k}/data.yaml"} for k in ("minmax", "percentile", "clahe", "flirjpeg")],
+         "model": "yolov8s.pt", "epochs": 100,
+         "questions": [{"id": "S1", "text": "Which preparation is best?"}],
+         "designs": [{"type": "variants", "question": "S1", "packages": ["minmax", "percentile", "clahe", "flirjpeg"], "seeds": "0, 1"}],
+         "protocol": {"sets": "val={dir}/images/val, test={dir}/images/test", "sealed": "test"},
+         "hypotheses": []}
+    r.update(research)
+    return {"path": str(root), "kind": "research", "name": "Study", "backends": ["local"], "research": r}
+
+
+def test_variants_design_makes_one_run_per_package_and_seed(variants_folder):
+    from runboard import wizard
+    files, meta = wizard.build_all(variants_spec(variants_folder))
+    runs = yaml.safe_load(files["runboard_runs.yaml"])["runs"]
+    assert list(runs) == ["R1", "R1s1", "R2", "R2s1", "R3", "R3s1", "R4", "R4s1"]
+    assert runs["R1"]["package"] == "minmax" and runs["R1s1"] == {**runs["R1"], "seed": 1}
+    assert runs["R3"]["package"] == "clahe" and runs["R4"]["package"] == "flirjpeg"
+    assert meta["warnings"] == []
+    assert "R3.test > R4.test and R3s1.test > R4s1.test" in {s["criterion"] for s in meta["suggest"]}
+
+
+def test_variants_without_dir_in_sets_warns(variants_folder):
+    from runboard import wizard
+    _, meta = wizard.build_all(variants_spec(variants_folder, protocol={"sets": "val=data/val.txt", "sealed": ""}))
+    assert len(meta["warnings"]) == 1 and "{dir}" in meta["warnings"][0]
+
+
 def test_preview_api_returns_the_plan(folder):
     from fastapi.testclient import TestClient
 
@@ -122,3 +163,10 @@ def test_preview_api_returns_the_plan(folder):
     assert sorted(x for d in per_design for x in d) == sorted(r["id"] for r in j["research"]["runs"])
     j = c.post("/api/wizard/create", json=spec(folder)).json()
     assert j["key"] == "study" and (folder / "scripts" / "evaluate.py").is_file()
+
+
+def test_a_design_takes_its_packages_as_text_too(folder):
+    from runboard import research
+    r = spec(folder)["research"]
+    r["designs"] = [{"type": "transfer", "question": "S1", "packages": "ground, aerial", "seeds": "0"}]
+    assert [v["package"] for v in research.plan_runs(r, folder)["runs"].values()] == ["ground", "aerial"]

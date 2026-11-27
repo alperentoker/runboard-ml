@@ -11,6 +11,7 @@ import csv
 import hashlib
 import json
 import re
+import shlex
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -27,6 +28,28 @@ def text_hash(p: Path) -> str | None:
     return hashlib.sha256(p.read_bytes().replace(b"\r\n", b"\n")).hexdigest() if p.is_file() else None
 
 
+def _command_scripts(project, command: str) -> set[str]:
+    """The .py files a backend's command names; placeholders and files outside the project are not code."""
+    try:
+        tokens = shlex.split(command, posix=False)
+    except ValueError:
+        tokens = command.split()
+    out = set()
+    for tok in tokens:
+        tok = tok.strip("\"'").replace("\\", "/")
+        if not tok.endswith(".py") or "{" in tok or "}" in tok:
+            continue
+        p = Path(tok)
+        try:
+            rel = p.relative_to(project.root) if p.is_absolute() else p
+        except ValueError:
+            continue
+        target = (project.root / rel).resolve()
+        if target.is_file() and project.root in target.parents:
+            out.add(target.relative_to(project.root).as_posix())
+    return out
+
+
 def runs_hash(project) -> str:
     doc = project.doc()
     fields = {d["field"] for d in project.decision_specs() if d.get("field")}
@@ -40,11 +63,39 @@ def runs_hash(project) -> str:
     return hashlib.sha256(json.dumps(blank(doc), sort_keys=True, default=str, ensure_ascii=False).encode()).hexdigest()
 
 
-def code_hashes(project) -> dict[str, str | None]:
-    """The fingerprints of the code written from templates (runboard.yaml, templates:), read fresh from disk."""
+def code_hashes(project, scope: str | None = None) -> dict[str, str | None]:
+    """The fingerprints of the code a run is started with, read fresh from disk.
+
+    "templates" is what runboard writes from runboard.yaml's templates:; "sent" adds every file a backend sends and
+    every .py file its command names. Without a scope, a lock record says what it was locked with (old records:
+    templates), and a project without one uses "sent"."""
     from .home import load_yaml
     m = load_yaml(project.root / "runboard.yaml") or {}
-    return {str(p): text_hash(project.root / str(p)) for p in (m.get("templates") or {})}
+    if scope is None:
+        rec = record(project)
+        scope = rec.get("code_scope", "templates") if rec else "sent"
+    paths = {Path(str(p)).as_posix() for p in (m.get("templates") or {})}
+    if scope != "templates":
+        for cfg in (m.get("backends") or {}).values():
+            if not isinstance(cfg, dict):
+                continue
+            files = cfg.get("files")
+            if isinstance(files, dict):
+                paths |= {Path(str(v)).as_posix() for v in files.values() if v}
+            if isinstance(cfg.get("command"), str):
+                paths |= _command_scripts(project, cfg["command"])
+    return {p: text_hash(project.root / p) for p in sorted(paths)}
+
+
+def pinned_env(project) -> dict[str, str]:
+    """The packages a backend's setup pins (name==version), so the lock says what the code ran with."""
+    out = {}
+    for cfg in (project.m.get("backends") or {}).values():
+        setup = cfg.get("setup") if isinstance(cfg, dict) else None
+        for line in ([setup] if isinstance(setup, str) else setup or []):
+            for name, version in re.findall(r"([A-Za-z0-9_.-]+)==([^\s;&|]+)", str(line)):
+                out[name] = version.strip("\"'")
+    return out
 
 
 def resample_prints(project) -> dict[str, str | None]:
@@ -132,7 +183,7 @@ def lock(project, who: str = "") -> dict:
            "plan_sha256": text_hash(project.plan_file), "runs": project.runs_file.relative_to(project.root).as_posix(),
            "runs_sha256": runs_hash(project),
            "resample": {s: (ev.plan(s) or {}).get("ids_sha256") for s in ev.sets}, "resample_plans": resample_prints(project),
-           "code": code_hashes(project),
+           "code": code_hashes(project, "sent"), "code_scope": "sent", "env": pinned_env(project),
            "git": git_info(project.root)}
     from .home import write_atomic
     write_atomic(lock_file(project), (json.dumps(rec, indent=1, ensure_ascii=False) + "\n").encode("utf-8"))

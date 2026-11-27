@@ -4,7 +4,9 @@ pair. Covers the training template on Kaggle (one dataset, several packages), th
 set's path, images named without extension) and the per-run job that passes the run's data.yaml."""
 import importlib.util
 import json
+import re
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -45,6 +47,39 @@ def test_kaggle_finds_the_runs_own_package_among_several(tmp_path, monkeypatch):
         train.find_on_kaggle("data/packages/clahe/data.yaml", inp)
     with pytest.raises(SystemExit, match="not found"):
         train.find_on_kaggle("data/packages/flir/data.yaml", inp)
+
+
+# ---------------------------------------------------------------- packaging
+
+def test_is_junk_recognises_caches_and_system_files():
+    from runboard.backends.kaggle import is_junk
+    assert is_junk("labels/train.cache")
+    assert is_junk("a/__pycache__/x.pyc")
+    assert not is_junk("images/x.png")
+    assert is_junk("Thumbs.db")
+    assert not is_junk("cache/notes.txt")
+
+
+def test_zip_folder_leaves_out_forbidden_and_junk_files(tmp_path):
+    from runboard.backends.kaggle import KaggleBackend
+    src = tmp_path / "data"
+    for rel in ("images/a.png", "labels/train.cache", "labels/a.txt", "images/test/b.png"):
+        p = src / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x")
+    dst = tmp_path / "out.zip"
+    KaggleBackend.zip_folder(src, dst, [re.compile(r"(^|/)test/")], say=lambda *_: None)
+    with zipfile.ZipFile(dst) as z:
+        assert sorted(z.namelist()) == ["images/a.png", "labels/a.txt"]
+
+
+def test_the_template_pins_a_relative_out_path_before_changing_directory(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(PKG))
+    train = load(PKG / "templates" / "runboard_train.py", "train_out")
+    cwd = tmp_path / "project"
+    assert train.resolve_out("runs/remote", cwd) == cwd / "runs/remote"
+    absolute = tmp_path / "elsewhere"
+    assert train.resolve_out(str(absolute), cwd) == absolute
 
 
 # ---------------------------------------------------------------- evaluation
